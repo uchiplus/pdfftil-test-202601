@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Tools - Split & Merge</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts (Noto Sans JP) -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <!-- PDF-Lib (PDF manipulation) -->
+    <script src="https://unpkg.com/pdf-lib/dist/pdf-lib.min.js"></script>
+    <!-- JSZip (For zipping multiple files) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <!-- FileSaver.js (For saving files) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Noto Sans JP"', 'sans-serif'],
+                    },
+                    colors: {
+                        primary: {
+                            50: '#f0f9ff',
+                            100: '#e0f2fe',
+                            500: '#0ea5e9', // Sky blue-ish
+                            600: '#0284c7',
+                            700: '#0369a1',
+                        },
+                        calm: {
+                            bg: '#f3f4f6', // Slate 100
+                            card: '#ffffff',
+                            text: '#475569', // Slate 600
+                            heading: '#334155', // Slate 700
+                            accent: '#5eead4', // Teal 300
+                            btn: '#14b8a6', // Teal 500
+                            btnHover: '#0d9488', // Teal 600
+                            border: '#e2e8f0', // Slate 200
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #f1f5f9; /* Slate 100 */
+        }
+        .material-card {
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .material-card:hover {
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        .btn-ripple {
+            position: relative;
+            overflow: hidden;
+        }
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-radius: 50%;
+            border-top: 3px solid #14b8a6;
+            width: 24px;
+            height: 24px;
+            -webkit-animation: spin 1s linear infinite; /* Safari */
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1; 
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1; 
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8; 
+        }
+        
+        .mode-tab.active {
+            border-bottom-color: #14b8a6; /* calm-btn */
+            color: #14b8a6;
+        }
+        .mode-tab.inactive {
+            border-bottom-color: transparent;
+            color: #94a3b8; /* slate-400 */
+        }
+        .mode-tab.inactive:hover {
+            color: #475569; /* slate-600 */
+        }
+    </style>
+</head>
+<body class="text-slate-600 font-sans min-h-screen flex flex-col items-center py-10 px-4">
+
+    <!-- Header -->
+    <header class="mb-6 text-center animate-fade-in-down w-full max-w-2xl">
+        <div class="flex items-center justify-center space-x-3 mb-2">
+            <div class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-calm-btn text-white text-lg shadow-lg">
+                <i class="fa-solid fa-layer-group"></i>
+            </div>
+            <h1 class="text-2xl font-bold text-calm-heading tracking-wide">PDF Tools</h1>
+        </div>
+        <p class="text-sm text-slate-500">安全・簡単・ブラウザ完結</p>
+    </header>
+
+    <!-- Main Card -->
+    <main class="w-full max-w-2xl bg-white rounded-2xl material-card relative overflow-hidden flex flex-col min-h-[500px]">
+        
+        <!-- Loading Overlay -->
+        <div id="loadingOverlay" class="absolute inset-0 bg-white/90 z-50 flex flex-col items-center justify-center hidden">
+            <div class="loader mb-4 w-12 h-12 border-4"></div>
+            <p class="text-calm-btn font-medium" id="loadingText">処理中...</p>
+        </div>
+
+        <!-- Mode Switcher -->
+        <div class="flex border-b border-slate-200">
+            <button onclick="switchAppMode('split')" id="modeTabSplit" class="mode-tab active flex-1 py-4 text-center font-bold text-sm uppercase tracking-wider transition-all">
+                <i class="fa-solid fa-scissors mr-2"></i>分割 (Split)
+            </button>
+            <button onclick="switchAppMode('merge')" id="modeTabMerge" class="mode-tab inactive flex-1 py-4 text-center font-bold text-sm uppercase tracking-wider transition-all">
+                <i class="fa-solid fa-copy mr-2"></i>結合 (Merge)
+            </button>
+        </div>
+
+        <div class="p-8 flex-1 flex flex-col">
+            
+            <!-- VIEW: SPLIT -->
+            <div id="viewSplit" class="flex-1 flex flex-col">
+                <!-- Step 1: Upload (Split) -->
+                <div id="splitUploadSection" class="text-center flex-1 flex flex-col justify-center">
+                    <div 
+                        id="splitDropZone"
+                        class="border-2 border-dashed border-slate-300 rounded-xl p-10 cursor-pointer hover:border-calm-btn hover:bg-teal-50 transition-colors group"
+                        onclick="document.getElementById('splitFileInput').click()"
+                    >
+                        <input type="file" id="splitFileInput" class="hidden" accept="application/pdf">
+                        <i class="fa-solid fa-cloud-arrow-up text-4xl text-slate-300 group-hover:text-calm-btn mb-4 transition-colors"></i>
+                        <h3 class="text-lg font-medium text-slate-600 group-hover:text-calm-btn">分割したいPDFをドロップ</h3>
+                        <p class="text-sm text-slate-400 mt-2">1つのファイルを選択してください</p>
+                    </div>
+                </div>
+
+                <!-- Step 2: Settings (Split) -->
+                <div id="splitSettingsSection" class="hidden animate-fade-in flex-1 flex flex-col">
+                    <!-- File Info -->
+                    <div class="flex items-center justify-between bg-slate-50 p-4 rounded-lg mb-6 border border-slate-100">
+                        <div class="flex items-center space-x-3 overflow-hidden">
+                            <div class="min-w-[40px] h-10 flex items-center justify-center bg-white rounded shadow-sm text-red-500">
+                                <i class="fa-solid fa-file-pdf text-xl"></i>
+                            </div>
+                            <div class="truncate">
+                                <p id="splitFileName" class="font-medium text-slate-700 truncate">document.pdf</p>
+                                <p id="splitPageCount" class="text-xs text-slate-500">0 ページ</p>
+                            </div>
+                        </div>
+                        <button onclick="resetSplit()" class="text-slate-400 hover:text-red-400 transition-colors p-2" title="削除">
+                            <i class="fa-solid fa-times"></i>
+                        </button>
+                    </div>
+
+                    <!-- Split Tabs -->
+                    <div class="flex border-b border-slate-200 mb-6">
+                        <button onclick="switchSplitTab('extract')" id="tabExtract" class="flex-1 py-3 text-sm font-medium border-b-2 border-calm-btn text-calm-btn transition-colors">
+                            ページ抽出
+                        </button>
+                        <button onclick="switchSplitTab('split')" id="tabSplit" class="flex-1 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-600 transition-colors">
+                            全ページ分割
+                        </button>
+                    </div>
+
+                    <!-- Extract Mode Content -->
+                    <div id="contentExtract" class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-slate-700 mb-2">抽出するページ範囲</label>
+                            <input 
+                                type="text" 
+                                id="pageRange" 
+                                placeholder="例: 1, 3-5, 8" 
+                                class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-calm-accent focus:border-calm-btn outline-none transition-all text-slate-700 placeholder-slate-400"
+                            >
+                            <p class="text-xs text-slate-400 mt-2">
+                                <i class="fa-solid fa-circle-info mr-1"></i>
+                                カンマ区切り、またはハイフンで範囲指定
+                            </p>
+                        </div>
+                        <div class="pt-4">
+                            <button onclick="processExtract()" class="w-full btn-ripple bg-calm-btn hover:bg-calm-btnHover text-white font-medium py-3 px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center justify-center space-x-2">
+                                <i class="fa-solid fa-download"></i>
+                                <span>抽出してダウンロード</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Split All Mode Content -->
+                    <div id="contentSplit" class="hidden space-y-4 text-center py-4">
+                        <div class="bg-teal-50 text-teal-800 p-4 rounded-lg mb-4 text-sm">
+                            <i class="fa-solid fa-check-circle mr-2"></i>
+                            すべてのページを個別のファイルに分割し、ZIPで保存します。
+                        </div>
+                        <button onclick="processSplitAll()" class="w-full btn-ripple bg-slate-700 hover:bg-slate-800 text-white font-medium py-3 px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center justify-center space-x-2">
+                            <i class="fa-solid fa-file-zipper"></i>
+                            <span>ZIPでダウンロード</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- VIEW: MERGE -->
+            <div id="viewMerge" class="hidden flex-1 flex flex-col">
+                
+                <!-- Initial Drop Zone (Visible when empty) -->
+                <div id="mergeDropZone" class="hidden border-2 border-dashed border-slate-300 rounded-xl p-10 cursor-pointer hover:border-calm-btn hover:bg-teal-50 transition-colors group flex-1 flex flex-col justify-center items-center text-center">
+                    <input type="file" id="mergeFileInput" class="hidden" accept="application/pdf" multiple>
+                    <i class="fa-solid fa-copy text-4xl text-slate-300 group-hover:text-calm-btn mb-4 transition-colors"></i>
+                    <h3 class="text-lg font-medium text-slate-600 group-hover:text-calm-btn">結合するPDFをドロップ</h3>
+                    <p class="text-sm text-slate-400 mt-2">複数のファイルを選択可能</p>
+                </div>
+
+                <!-- File List Area (Visible when files exist) -->
+                <div id="mergeListArea" class="hidden flex-col h-full">
+                    <div class="flex justify-between items-center mb-4">
+                        <h3 class="font-medium text-slate-700">ファイル一覧 <span id="mergeCountBadge" class="ml-2 bg-slate-200 text-slate-600 text-xs py-1 px-2 rounded-full">0</span></h3>
+                        <button onclick="document.getElementById('mergeFileInput').click()" class="text-sm text-calm-btn hover:text-calm-btnHover font-medium">
+                            <i class="fa-solid fa-plus mr-1"></i>追加
+                        </button>
+                    </div>
+
+                    <!-- Scrollable List -->
+                    <div class="flex-1 overflow-y-auto mb-6 pr-2 -mr-2" id="mergeFileList">
+                        <!-- Items will be injected here -->
+                    </div>
+
+                    <!-- Merge Button -->
+                    <div class="pt-4 border-t border-slate-100">
+                        <button onclick="processMerge()" id="btnExecuteMerge" class="w-full btn-ripple bg-calm-btn hover:bg-calm-btnHover text-white font-medium py-3 px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed">
+                            <i class="fa-solid fa-object-group"></i>
+                            <span>PDFを結合してダウンロード</span>
+                        </button>
+                    </div>
+                </div>
+
+            </div>
+
+        </div>
+
+        <!-- Error Message -->
+        <div id="errorMessage" class="hidden absolute bottom-4 left-4 right-4 p-3 bg-red-50 border border-red-100 text-red-600 text-sm rounded-lg flex items-center shadow-lg animate-fade-in-up">
+            <i class="fa-solid fa-triangle-exclamation mr-2"></i>
+            <span id="errorText">エラーが発生しました</span>
+            <button onclick="hideError()" class="ml-auto text-red-400 hover:text-red-600">
+                <i class="fa-solid fa-times"></i>
+            </button>
+        </div>
+
+    </main>
+
+    <footer class="mt-8 text-center text-slate-400 text-xs">
+        &copy; 2024 PDF Tools - Client Side Processing
+    </footer>
+
+    <script>
+        // --- Shared Utilities ---
+        function showError(msg) {
+            const el = document.getElementById('errorMessage');
+            document.getElementById('errorText').innerText = msg;
+            el.classList.remove('hidden');
+            setTimeout(() => { el.classList.add('hidden'); }, 5000); // Auto hide
+        }
+
+        function hideError() {
+            document.getElementById('errorMessage').classList.add('hidden');
+        }
+
+        function showLoading(show, text = "") {
+            const el = document.getElementById('loadingOverlay');
+            if (show) {
+                document.getElementById('loadingText').innerText = text;
+                el.classList.remove('hidden');
+            } else {
+                el.classList.add('hidden');
+            }
+        }
+
+        // --- App Mode Switching ---
+        let currentMode = 'split'; // 'split' or 'merge'
+
+        function switchAppMode(mode) {
+            currentMode = mode;
+            hideError();
+
+            const tabSplit = document.getElementById('modeTabSplit');
+            const tabMerge = document.getElementById('modeTabMerge');
+            const viewSplit = document.getElementById('viewSplit');
+            const viewMerge = document.getElementById('viewMerge');
+
+            if (mode === 'split') {
+                tabSplit.classList.add('active', 'border-b-2');
+                tabSplit.classList.remove('inactive');
+                tabMerge.classList.add('inactive');
+                tabMerge.classList.remove('active', 'border-b-2');
+
+                viewSplit.classList.remove('hidden');
+                viewMerge.classList.add('hidden');
+            } else {
+                tabMerge.classList.add('active', 'border-b-2');
+                tabMerge.classList.remove('inactive');
+                tabSplit.classList.add('inactive');
+                tabSplit.classList.remove('active', 'border-b-2');
+
+                viewMerge.classList.remove('hidden');
+                viewSplit.classList.add('hidden');
+                renderMergeUI();
+            }
+        }
+
+        // ==========================================
+        // SPLIT LOGIC
+        // ==========================================
+        let splitDoc = null;
+        let splitFileName = "";
+        let splitTotalPages = 0;
+
+        const splitDropZone = document.getElementById('splitDropZone');
+        const splitFileInput = document.getElementById('splitFileInput');
+
+        // Split Drag & Drop
+        setupDragDrop(splitDropZone, (files) => {
+            if (files.length > 0) handleSplitFile(files[0]);
+        });
+        splitFileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) handleSplitFile(e.target.files[0]);
+        });
+
+        async function handleSplitFile(file) {
+            if (file.type !== 'application/pdf') {
+                showError("PDFファイルを選択してください。");
+                return;
+            }
+            showLoading(true, "読み込み中...");
+            try {
+                splitFileName = file.name;
+                const arrayBuffer = await file.arrayBuffer();
+                splitDoc = await PDFLib.PDFDocument.load(arrayBuffer);
+                splitTotalPages = splitDoc.getPageCount();
+
+                // UI Update
+                document.getElementById('splitFileName').innerText = splitFileName;
+                document.getElementById('splitPageCount').innerText = `${splitTotalPages} ページ`;
+                document.getElementById('splitUploadSection').classList.add('hidden');
+                document.getElementById('splitSettingsSection').classList.remove('hidden');
+            } catch (err) {
+                console.error(err);
+                showError("PDFの読み込みに失敗しました。");
+            } finally {
+                showLoading(false);
+            }
+        }
+
+        function switchSplitTab(mode) {
+            const tabExtract = document.getElementById('tabExtract');
+            const tabSplit = document.getElementById('tabSplit');
+            const contentExtract = document.getElementById('contentExtract');
+            const contentSplit = document.getElementById('contentSplit');
+
+            if (mode === 'extract') {
+                tabExtract.classList.replace('border-transparent', 'border-calm-btn');
+                tabExtract.classList.replace('text-slate-400', 'text-calm-btn');
+                tabSplit.classList.replace('border-calm-btn', 'border-transparent');
+                tabSplit.classList.replace('text-calm-btn', 'text-slate-400');
+                contentExtract.classList.remove('hidden');
+                contentSplit.classList.add('hidden');
+            } else {
+                tabSplit.classList.replace('border-transparent', 'border-calm-btn');
+                tabSplit.classList.replace('text-slate-400', 'text-calm-btn');
+                tabExtract.classList.replace('border-calm-btn', 'border-transparent');
+                tabExtract.classList.replace('text-calm-btn', 'text-slate-400');
+                contentSplit.classList.remove('hidden');
+                contentExtract.classList.add('hidden');
+            }
+        }
+
+        async function processExtract() {
+            if (!splitDoc) return;
+            const rangeInput = document.getElementById('pageRange').value.trim();
+            if (!rangeInput) {
+                showError("ページ範囲を入力してください。");
+                return;
+            }
+            const pageIndices = parsePageRange(rangeInput, splitTotalPages);
+            if (pageIndices.length === 0) {
+                showError("有効なページ範囲を指定してください。");
+                return;
+            }
+
+            showLoading(true, "抽出中...");
+            try {
+                const newPdf = await PDFLib.PDFDocument.create();
+                const copiedPages = await newPdf.copyPages(splitDoc, pageIndices);
+                copiedPages.forEach(page => newPdf.addPage(page));
+                const bytes = await newPdf.save();
+                saveAs(new Blob([bytes], { type: 'application/pdf' }), `extracted_${splitFileName}`);
+            } catch (e) {
+                showError("抽出処理に失敗しました。");
+            } finally {
+                showLoading(false);
+            }
+        }
+
+        async function processSplitAll() {
+            if (!splitDoc) return;
+            showLoading(true, "分割中...");
+            try {
+                const zip = new JSZip();
+                const baseName = splitFileName.replace('.pdf', '');
+                
+                // Process in chunks to avoid freezing UI too much (simple implementation here)
+                for (let i = 0; i < splitTotalPages; i++) {
+                    const subPdf = await PDFLib.PDFDocument.create();
+                    const [copied] = await subPdf.copyPages(splitDoc, [i]);
+                    subPdf.addPage(copied);
+                    const bytes = await subPdf.save();
+                    const num = String(i + 1).padStart(String(splitTotalPages).length, '0');
+                    zip.file(`${baseName}_p${num}.pdf`, bytes);
+                }
+                
+                showLoading(true, "ZIP作成中...");
+                const zipContent = await zip.generateAsync({ type: "blob" });
+                saveAs(zipContent, `${baseName}_split.zip`);
+            } catch (e) {
+                showError("分割処理に失敗しました。");
+            } finally {
+                showLoading(false);
+            }
+        }
+
+        function resetSplit() {
+            splitDoc = null;
+            splitFileName = "";
+            splitTotalPages = 0;
+            document.getElementById('splitFileInput').value = "";
+            document.getElementById('pageRange').value = "";
+            document.getElementById('splitUploadSection').classList.remove('hidden');
+            document.getElementById('splitSettingsSection').classList.add('hidden');
+            switchSplitTab('extract');
+        }
+
+        function parsePageRange(input, max) {
+            const pages = new Set();
+            input.split(',').forEach(part => {
+                part = part.trim();
+                if (part.includes('-')) {
+                    const [s, e] = part.split('-').map(Number);
+                    if (!isNaN(s) && !isNaN(e)) {
+                        for (let i = Math.min(s, e); i <= Math.max(s, e); i++) {
+                            if (i >= 1 && i <= max) pages.add(i - 1);
+                        }
+                    }
+                } else {
+                    const n = parseInt(part);
+                    if (!isNaN(n) && n >= 1 && n <= max) pages.add(n - 1);
+                }
+            });
+            return Array.from(pages).sort((a, b) => a - b);
+        }
+
+        // ==========================================
+        // MERGE LOGIC
+        // ==========================================
+        let mergeFiles = []; // Array of { id, file, name }
+
+        const mergeDropZone = document.getElementById('mergeDropZone');
+        const mergeFileInput = document.getElementById('mergeFileInput');
+
+        setupDragDrop(mergeDropZone, addMergeFiles);
+        mergeFileInput.addEventListener('change', (e) => addMergeFiles(e.target.files));
+
+        function renderMergeUI() {
+            const dropZone = document.getElementById('mergeDropZone');
+            const listArea = document.getElementById('mergeListArea');
+            const listContainer = document.getElementById('mergeFileList');
+            const countBadge = document.getElementById('mergeCountBadge');
+            const btnExecute = document.getElementById('btnExecuteMerge');
+
+            countBadge.innerText = mergeFiles.length;
+
+            if (mergeFiles.length === 0) {
+                dropZone.classList.remove('hidden');
+                dropZone.classList.add('flex');
+                listArea.classList.add('hidden');
+                listArea.classList.remove('flex');
+            } else {
+                dropZone.classList.add('hidden');
+                dropZone.classList.remove('flex');
+                listArea.classList.remove('hidden');
+                listArea.classList.add('flex');
+
+                // Render List
+                listContainer.innerHTML = '';
+                mergeFiles.forEach((item, index) => {
+                    const el = document.createElement('div');
+                    el.className = 'flex items-center justify-between bg-slate-50 p-3 mb-2 rounded border border-slate-100 group hover:border-calm-accent transition-colors';
+                    el.innerHTML = `
+                        <div class="flex items-center space-x-3 overflow-hidden flex-1">
+                            <span class="text-slate-400 font-mono text-xs w-6 text-center">${index + 1}</span>
+                            <i class="fa-solid fa-file-pdf text-red-500"></i>
+                            <span class="text-sm text-slate-700 truncate font-medium">${item.name}</span>
+                            <span class="text-xs text-slate-400">(${formatSize(item.file.size)})</span>
+                        </div>
+                        <div class="flex items-center space-x-1 pl-2">
+                            <button onclick="moveMergeFile(${index}, -1)" class="p-1.5 text-slate-400 hover:text-calm-btn disabled:opacity-30" ${index === 0 ? 'disabled' : ''}>
+                                <i class="fa-solid fa-arrow-up"></i>
+                            </button>
+                            <button onclick="moveMergeFile(${index}, 1)" class="p-1.5 text-slate-400 hover:text-calm-btn disabled:opacity-30" ${index === mergeFiles.length - 1 ? 'disabled' : ''}>
+                                <i class="fa-solid fa-arrow-down"></i>
+                            </button>
+                            <button onclick="removeMergeFile(${index})" class="p-1.5 text-slate-400 hover:text-red-500 ml-2">
+                                <i class="fa-solid fa-trash"></i>
+                            </button>
+                        </div>
+                    `;
+                    listContainer.appendChild(el);
+                });
+
+                btnExecute.disabled = mergeFiles.length < 2;
+                if(mergeFiles.length < 2) {
+                    btnExecute.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i><span>結合するには2つ以上のファイルが必要です</span>';
+                    btnExecute.classList.add('opacity-50', 'cursor-not-allowed');
+                } else {
+                    btnExecute.innerHTML = '<i class="fa-solid fa-object-group"></i><span>PDFを結合してダウンロード</span>';
+                    btnExecute.classList.remove('opacity-50', 'cursor-not-allowed');
+                }
+            }
+        }
+
+        async function addMergeFiles(files) {
+            const validFiles = Array.from(files).filter(f => f.type === 'application/pdf');
+            if (validFiles.length === 0 && files.length > 0) {
+                showError("PDFファイルのみ追加できます。");
+                return;
+            }
+            
+            validFiles.forEach(f => {
+                mergeFiles.push({
+                    id: Date.now() + Math.random(),
+                    file: f,
+                    name: f.name
+                });
+            });
+            
+            // Clear input so same files can be selected again if needed
+            mergeFileInput.value = '';
+            renderMergeUI();
+        }
+
+        function removeMergeFile(index) {
+            mergeFiles.splice(index, 1);
+            renderMergeUI();
+        }
+
+        function moveMergeFile(index, direction) {
+            const newIndex = index + direction;
+            if (newIndex < 0 || newIndex >= mergeFiles.length) return;
+            
+            const temp = mergeFiles[index];
+            mergeFiles[index] = mergeFiles[newIndex];
+            mergeFiles[newIndex] = temp;
+            renderMergeUI();
+        }
+
+        async function processMerge() {
+            if (mergeFiles.length < 2) return;
+            
+            showLoading(true, "ファイルを結合中...");
+            try {
+                const mergedPdf = await PDFLib.PDFDocument.create();
+                
+                for (const item of mergeFiles) {
+                    const arrayBuffer = await item.file.arrayBuffer();
+                    const srcDoc = await PDFLib.PDFDocument.load(arrayBuffer);
+                    const copiedPages = await mergedPdf.copyPages(srcDoc, srcDoc.getPageIndices());
+                    copiedPages.forEach(page => mergedPdf.addPage(page));
+                }
+                
+                const bytes = await mergedPdf.save();
+                saveAs(new Blob([bytes], { type: 'application/pdf' }), `merged_document.pdf`);
+                
+            } catch (err) {
+                console.error(err);
+                showError("結合処理に失敗しました。ファイルが破損している可能性があります。");
+            } finally {
+                showLoading(false);
+            }
+        }
+
+        function formatSize(bytes) {
+            if (bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        // --- Common Helpers ---
+        function setupDragDrop(elem, callback) {
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(evt => {
+                elem.addEventListener(evt, (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                });
+            });
+            ['dragenter', 'dragover'].forEach(evt => {
+                elem.addEventListener(evt, () => {
+                    elem.classList.add('border-calm-btn', 'bg-teal-50');
+                });
+            });
+            ['dragleave', 'drop'].forEach(evt => {
+                elem.addEventListener(evt, () => {
+                    elem.classList.remove('border-calm-btn', 'bg-teal-50');
+                });
+            });
+            elem.addEventListener('drop', (e) => {
+                callback(e.dataTransfer.files);
+            });
+        }
+    </script>
+</body>
+</html>
